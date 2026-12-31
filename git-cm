@@ -45,7 +45,7 @@ INPUT=$(
 [ -z "$REASON" ] || INPUT="Reason given by the author: $REASON
 $INPUT"
 
-# 理由が分からないときに書かせると、haiku はもっともらしい理由を作り上げる
+# 理由が分からないときに書かせると、haiku も opus ももっともらしい理由を作り上げる
 SYSTEM_PROMPT='Write a Conventional Commits message for the given diff, in English even if the input is in another language.
 Line 1: the subject. Line 2: blank. Then a short body saying why the change was made, not what changed.
 Take the reason only from the diff or from the reason given by the author. Never guess, and add no cause, frequency or effect that is not written there.
@@ -56,7 +56,7 @@ Output only the message, without code fences.'
 OUT=$(printf '%s' "$INPUT" |
   env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN MAX_THINKING_TOKENS=0 \
   claude -p \
-    --model haiku \
+    --model opus \
     --tools "" \
     --strict-mcp-config \
     --setting-sources "" \
