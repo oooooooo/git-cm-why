@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+set -eu
+
+usage_error() {
+  printf "git-cm: %s\nTry 'git-cm -h'.\n" "$1" >&2
+  exit 2
+}
+
+COMMIT=
+while getopts :ch OPT; do
+  case $OPT in
+    c) COMMIT=1 ;;
+    h)
+      cat <<'EOF'
+使い方: git cm [-c] [変更理由]
+  変更理由  差分から分からない理由。引用符で囲む。日本語でもよい
+  -c        すべての変更をステージし、メッセージを入れたエディタを開いてコミットする
+  -h        この説明を表示する
+EOF
+      exit 0
+      ;;
+    *) usage_error "不明なオプション: -$OPTARG" ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -le 1 ] || usage_error "余分な引数: $2"
+REASON=${1:-}
+
+# リポジトリの最上位へ移動
+cd "$(git rev-parse --show-toplevel)"
+
+# 比較の基準。まだコミットが 1 つもなければ「空の状態」と比較する
+BASE=HEAD
+git rev-parse -q --verify HEAD >/dev/null || BASE=$(git hash-object -t tree /dev/null)
+
+# claude に渡す材料を集める
+INPUT=$(
+  git diff "$BASE" --stat
+  git ls-files --others --exclude-standard | sed 's/^/new file: /' | head -n 30
+  git diff "$BASE" -U1 --no-color --no-ext-diff -- . \
+    ':(exclude,glob)**/*.lock' ':(exclude,glob)**/*-lock.*' ':(exclude,glob)**/*.min.*' \
+    | head -c 8000
+)
+[ -n "$INPUT" ] || { echo "変更なし" >&2; exit 1; }
+[ -z "$REASON" ] || INPUT="Reason given by the author: $REASON
+$INPUT"
+
+# 理由が分からないときに書かせると、haiku はもっともらしい理由を作り上げる
+SYSTEM_PROMPT='Write a Conventional Commits message for the given diff, in English even if the input is in another language.
+Line 1: the subject. Line 2: blank. Then a short body saying why the change was made, not what changed.
+Take the reason only from the diff or from the reason given by the author. Never guess, and add no cause, frequency or effect that is not written there.
+If neither shows why, output only the subject line.
+Output only the message, without code fences.'
+
+# Max のログインで claude を 1 回だけ呼ぶ
+OUT=$(printf '%s' "$INPUT" |
+  env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN MAX_THINKING_TOKENS=0 \
+  claude -p \
+    --model haiku \
+    --tools "" \
+    --strict-mcp-config \
+    --setting-sources "" \
+    --no-session-persistence \
+    --system-prompt "$SYSTEM_PROMPT" \
+    "Write the commit message for the input on stdin. Write it in English, translating the reason if needed, and start the subject with a Conventional Commits type such as fix: or feat:."
+) || { echo "claude 失敗: $OUT" >&2; exit 1; }
+
+# ``` の行と先頭の空行を除く
+MSG=$(printf '%s\n' "$OUT" | awk '!/^```/ && (NF || f) {print; f=1}')
+[ -n "$MSG" ] || { echo "生成失敗" >&2; exit 1; }
+
+# -c ならコミットへ進む。なければ表示だけ
+if [ -n "$COMMIT" ]; then
+  git add -A
+  # 既定の cleanup は、# で始まる本文の行（#42 など）を消す
+  git commit --cleanup=scissors -e -m "$MSG"
+else
+  echo "$MSG"
+fi
