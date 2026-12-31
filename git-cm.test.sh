@@ -23,15 +23,17 @@ chmod +x "$WORK/bin/claude"
 export PATH=$WORK/bin:$PATH FAKE_DIR=$WORK
 
 # 本物の claude（opus）が返した文
-MESSAGE='fix(conf): increase TIMEOUT from 30 to 60
+ENGLISH="fix(conf): increase TIMEOUT from 30 to 60
 
-The upstream API takes 40 seconds to respond during the nightly batch.
-
-fix(conf): TIMEOUT を 30 から 60 に引き上げ
+The nightly batch's upstream API takes 40 seconds to respond."
+JAPANESE='fix(conf): TIMEOUT を 30 から 60 に引き上げ
 
 夜間バッチで上流 API の応答が 40 秒かかるため。'
 GUESS='- 再試行で上流 API の負荷が増えるのを避けたかった'
-REPLY="$MESSAGE
+REPLY="$ENGLISH
+
+[JA]
+$JAPANESE
 
 [GUESS]
 $GUESS"
@@ -58,32 +60,51 @@ check() { # 名前 期待 実際
 }
 
 setup
-check "標準出力には、推測を除いたメッセージだけを出す" "$MESSAGE" "$("$GIT_CM" 2>"$WORK/stderr")"
+"$GIT_CM" >"$WORK/stdout" 2>"$WORK/stderr"
+check "英語と日本語を、貼り付けて実行できるコマンドで 1 つずつ出す" \
+"git add -A && git commit -m 'fix(conf): increase TIMEOUT from 30 to 60
+
+The nightly batch'\\''s upstream API takes 40 seconds to respond.'
+
+git add -A && git commit -m 'fix(conf): TIMEOUT を 30 から 60 に引き上げ
+
+夜間バッチで上流 API の応答が 40 秒かかるため。'" "$(cat "$WORK/stdout")"
 check "AI の推測は、標準エラーに分けて出す" "
 AI が推測した理由:
 $GUESS" "$(cat "$WORK/stderr")"
 
+for LANGUAGE in ENGLISH JAPANESE; do
+  setup
+  echo 'x = 1' >new.py
+  # 英語のコマンドは 1〜3 行目、日本語のコマンドは 5 行目から
+  if [ "$LANGUAGE" = ENGLISH ]; then LINES_TO_RUN=1,3p; else LINES_TO_RUN=5,99p; fi
+  "$GIT_CM" 2>/dev/null | sed -n "$LINES_TO_RUN" >"$WORK/command"
+  bash "$WORK/command" >/dev/null
+  check "出したコマンド（$LANGUAGE）を実行すると、すべての変更をその文でコミットする" \
+    "${!LANGUAGE}
+未コミット: " "$(git log -1 --format=%B)
+未コミット: $(git status --short)"
+done
+
 # script は、端末につないだときの表示を記録する
 setup
-printf '%s\n' "fix(a(b)): English subject" "" "refs: #42" "" "fix(a(b)): 日本語の件名" "" "日本語の本文" \
-  "[GUESS]" "$GUESS" >"$WORK/reply"
-EN=$'\e[36m' JA=$'\e[32m' AI=$'\e[33m' END=$'\e[0m'
+CYAN=$'\e[36m' GREEN=$'\e[32m' YELLOW=$'\e[33m' END=$'\e[0m'
 check "端末では、英語・日本語・推測を色分けして表示する" \
-"${EN}fix(a(b)): English subject$END
+"${CYAN}git add -A && git commit -m 'fix(conf): increase TIMEOUT from 30 to 60$END
 
-${EN}refs: #42$END
+${CYAN}The nightly batch'\\''s upstream API takes 40 seconds to respond.'$END
 
-${JA}fix(a(b)): 日本語の件名$END
+${GREEN}git add -A && git commit -m 'fix(conf): TIMEOUT を 30 から 60 に引き上げ$END
 
-${JA}日本語の本文$END
+${GREEN}夜間バッチで上流 API の応答が 40 秒かかるため。'$END
 
-${AI}AI が推測した理由:$END
-${AI}$GUESS$END" "$(script -qec "$GIT_CM" /dev/null </dev/null | tr -d '\r')"
+${YELLOW}AI が推測した理由:$END
+${YELLOW}$GUESS$END" "$(script -qec "$GIT_CM" /dev/null </dev/null | tr -d '\r')"
 
 setup
 FENCE='```'
 printf '%s\n' "$FENCE" "$REPLY" "$FENCE" >"$WORK/reply"
-check "返答を囲む \`\`\` は表示しない" "$MESSAGE" "$("$GIT_CM" 2>/dev/null)"
+check "返答を囲む \`\`\` は表示しない" "$(cat "$WORK/stdout")" "$("$GIT_CM" 2>/dev/null)"
 
 setup
 "$GIT_CM" "夜間バッチで 40 秒かかる" >/dev/null 2>&1
@@ -92,9 +113,11 @@ check "引数の変更理由を claude に渡す" \
 check "変更理由と一緒に差分も渡す" "+TIMEOUT = 60" "$(grep '^+TIMEOUT' "$WORK/stdin")"
 
 setup
-HASH_MESSAGE="$MESSAGE
+HASH_MESSAGE="$ENGLISH
+
+$JAPANESE
 #42 reported it."
-printf '%s\n' "$HASH_MESSAGE" "[GUESS]" "$GUESS" >"$WORK/reply"
+printf '%s\n' "$ENGLISH" "[JA]" "$JAPANESE" "#42 reported it." "[GUESS]" "$GUESS" >"$WORK/reply"
 cat >"$WORK/bin/editor" <<'EDITOR'
 #!/usr/bin/env bash
 cp "$1" "$FAKE_DIR/edited"
@@ -118,7 +141,9 @@ setup_staged() {
 }
 
 setup_staged
-"$GIT_CM" >/dev/null 2>&1
+"$GIT_CM" >"$WORK/stdout" 2>/dev/null
+check "git add した変更があれば、コマンドに git add を付けない" "git commit -m 'fix(conf): increase TIMEOUT from 30 to 60" \
+  "$(head -n 1 "$WORK/stdout")"
 check "git add した変更があれば、それだけを claude に渡す" "+TIMEOUT = 60" \
   "$(grep -E '^\+TIMEOUT|new\.py' "$WORK/stdin")"
 
@@ -160,8 +185,14 @@ check_bad_reply() { # 名前 返答
   "$GIT_CM" -c >/dev/null 2>&1 || status=$?
   check "$1" "1 / init /  M conf.py" "$status / $(git log --format=%s) / $(git status --short)"
 }
-check_bad_reply "[GUESS] の行がない返答は、ステージもコミットもしない" "$MESSAGE"
-check_bad_reply "メッセージが空の返答は、ステージもコミットもしない" "[GUESS]
+check_bad_reply "[GUESS] の行がない返答は、ステージもコミットもしない" "$ENGLISH
+[JA]
+$JAPANESE"
+check_bad_reply "[JA] の行がない返答は、ステージもコミットもしない" "$ENGLISH
+[GUESS]
+$GUESS"
+check_bad_reply "メッセージが空の返答は、ステージもコミットもしない" "[JA]
+[GUESS]
 $GUESS"
 
 # 使い方の誤りは、claude を呼ばず、コミットもせずに終了コード 2 で終わる

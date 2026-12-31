@@ -10,7 +10,7 @@
 日本語と英語で Claude Code CLI でコミットメッセージの下書き作成
 
 - [Conventional Commits](https://www.conventionalcommits.org/ja/v1.0.0/) の形式
-- 英語と日本語の両方を出す
+- 英語と日本語の両方を、貼り付けて実行できる `git commit -m '…'` の形で出す
 - 変更理由（why）は人間が決める
   - AI は、人間が見落としに気づくための参考として出力
 - 端末では、英語（水色）、日本語（緑）、AI の推測（黄）を色分けする
@@ -20,13 +20,13 @@
 `git cm "夜間バッチで上流 API の応答が 40 秒かかる"` の出力例：
 
 ```text
-fix(conf): increase TIMEOUT from 30 to 60
+git add -A && git commit -m 'fix(conf): increase TIMEOUT from 30 to 60
 
-The upstream API takes 40 seconds to respond during the nightly batch.
+The upstream API takes 40 seconds to respond during the nightly batch.'
 
-fix(conf): TIMEOUT を 30 から 60 に引き上げ
+git add -A && git commit -m 'fix(conf): TIMEOUT を 30 から 60 に引き上げ
 
-夜間バッチで上流 API の応答が 40 秒かかるため。
+夜間バッチで上流 API の応答が 40 秒かかるため。'
 
 AI が推測した理由:
 - 40 秒ちょうどではなく 60 にしたのは、応答時間のばらつきに備えて余裕を
@@ -72,7 +72,7 @@ ln -s "$PWD/git-cm" ~/.local/bin/git-cm
 ## 使い方
 
 ```sh
-git cm              # メッセージと AI の推測を表示する
+git cm              # コミットのコマンドと AI の推測を表示する
 git cm "理由"       # 理由を指定する。日本語でも英語でもよい
 git cm -c           # エディタを開いてコミットする
 git cm -c "理由"    # 理由を指定してコミットする
@@ -82,14 +82,15 @@ git cm -c "理由"    # 理由を指定してコミットする
 変更がなければ、`-c` はすべての変更を `git add` してからコミットする
 - 理由を指定せず、コードのコメントなど差分の中にも理由がなければ、件名だけに
 なる
-- 推測は標準エラーに出すので、`git cm | clip.exe` のようにつなぐとメッセージ
-だけが渡る
+- 表示されたコマンドは、英語か日本語のどちらか一方をコピーして実行する。`git add`
+した変更がなければ、コマンドの先頭に `git add -A &&` が付く
+- 標準出力にはコマンドだけを出す。推測は標準エラーに出す
 - `-c` のエディタでは、要らない言語を消す。`>8` の線より下にある推測は
 コミットに入らない。正しい推測があれば、線より上に移す。線は消さない
 
 ## 制限
 
-- `git add` していない新しいファイルは、名前だけを 30 個まで AI に渡す。中身も
+- `git add` した変更がないとき、新しいファイルは名前だけを 30 個まで AI に渡す。中身も
 伝えるには、先に `git add` する
 - `*.lock`、`*-lock.*`、`*.min.*` の差分は AI に渡さない。`mutex-lock.ts` の
 ようなソースも除かれる。残りの差分は先頭の 8,000 バイトだけを渡す

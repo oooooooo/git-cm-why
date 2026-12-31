@@ -6,11 +6,23 @@ usage_error() {
   exit 2
 }
 
-# 標準入力に色を付ける。2 つ目の色は、日本語の件名（type(scope): で始まる行）から下に使う
+# 返答（OUT）から、英語（EN）、日本語（JA）、推測（GUESS）のどれかを取り出す。先頭の空行は除く
+section() {
+  printf '%s\n' "$OUT" | awk -v name="$1" '
+    BEGIN {current = "EN"}
+    $0 == "[JA]" {current = "JA"; next}
+    $0 == "[GUESS]" {current = "GUESS"; next}
+    current == name && (NF || f) {print; f = 1}'
+}
+
+# 貼り付けて実行できるコミットのコマンドを出す
+commit_command() {
+  printf "%sgit commit -m '%s'\n" "$ADD" "${1//\'/\'\\\'\'}"
+}
+
+# 標準入力の空でない行に色を付ける
 paint() {
-  awk -v color="$1" -v ja="${2:-$1}" '
-    NR > 1 && /^[a-z]+(\(.*\))?!?: / && /[^ -~]/ {color = ja}
-    {print (color && NF) ? color $0 "\033[0m" : $0}'
+  awk -v color="$1" '{print (color && NF) ? color $0 "\033[0m" : $0}'
 }
 
 COMMIT=
@@ -26,6 +38,7 @@ while getopts :ch OPT; do
             >8 の線より下はコミットに入らない。線は消さない
   -h        この説明を表示する
 
+-c がなければ、英語と日本語のコミットのコマンドを表示する。片方をコピーして実行する。
 git add した変更があれば、それだけを対象にする。
 なければ、新しいファイルを含むすべての変更を対象にする
 EOF
@@ -48,9 +61,11 @@ git rev-parse -q --verify HEAD >/dev/null || BASE=$(git hash-object -t tree /dev
 # git add した変更があれば、それだけを対象にする。なければ、すべての変更を対象にする
 if git diff --cached --quiet; then
   STAGED=
+  ADD='git add -A && '
   DIFF=(git diff "$BASE")
 else
   STAGED=1
+  ADD=
   DIFF=(git diff --cached)
 fi
 
@@ -69,7 +84,7 @@ $INPUT"
 # 理由が分からないときに本文を書かせると、haiku も opus ももっともらしい理由を作り上げる
 SYSTEM_PROMPT='Write a Conventional Commits message for the given diff twice: first in English, then the same message in Japanese, whatever language the input is in.
 Each message is: the subject on one line, a blank line, then a short body saying why the change was made, not what changed.
-Put one blank line between the two messages. Start both subjects with the same type and scope. Add no headings or labels.
+Put a line containing only [JA] between the two messages. Start both subjects with the same type and scope. Add no headings or labels.
 In the two messages, take the reason only from the diff or from the reason given by the author. Never guess there, and add no cause, frequency or effect that is not written in the input.
 If neither shows why, output only the subject line in each language.
 After the two messages, write a line containing only [GUESS]. Below it, always guess in Japanese, as 1 to 3 lines starting with "- ", why the change may have been made or what it may be for. Give only reasons that the input does not state, so that the author can notice something they overlooked.
@@ -86,17 +101,16 @@ OUT=$(printf '%s' "$INPUT" |
     --setting-sources "" \
     --no-session-persistence \
     --system-prompt "$SYSTEM_PROMPT" \
-    "Write the commit message for the input on stdin, in English and then in Japanese, translating the reason if needed. Start each subject with a Conventional Commits type such as fix: or feat:. Then write the [GUESS] line and your guesses in Japanese."
+    "Write the commit message for the input on stdin, in English and then in Japanese, translating the reason if needed. Start each subject with a Conventional Commits type such as fix: or feat:. Put the [JA] line between them. Then write the [GUESS] line and your guesses in Japanese."
 ) || { echo "claude 失敗: $OUT" >&2; exit 1; }
 
-# ``` の行と先頭の空行を除く
-OUT=$(printf '%s\n' "$OUT" | awk '!/^```/ && (NF || f) {print; f=1}')
-
-# [GUESS] の行より上がメッセージ、下が AI の推測
-MSG=$(printf '%s\n' "$OUT" | awk '$0 == "[GUESS]" {exit} {print}')
-GUESS=$(printf '%s\n' "$OUT" | awk 'f && NF {print} $0 == "[GUESS]" {f=1}')
-if [ -z "$MSG" ] || [ -z "$GUESS" ]; then
-  echo "git-cm: claude の返答をメッセージと推測に分けられない: $OUT" >&2
+# ``` の行を除く
+OUT=$(printf '%s\n' "$OUT" | awk '!/^```/')
+ENGLISH=$(section EN)
+JAPANESE=$(section JA)
+GUESS=$(section GUESS)
+if [ -z "$ENGLISH" ] || [ -z "$JAPANESE" ] || [ -z "$GUESS" ]; then
+  echo "git-cm: claude の返答を英語・日本語・推測に分けられない: $OUT" >&2
   exit 1
 fi
 GUESS="AI が推測した理由:
@@ -107,7 +121,9 @@ if [ -n "$COMMIT" ]; then
   [ -n "$STAGED" ] || git add -A
   # git は、切り取り線（>8 の行）から下をコミットに入れない。
   # 既定の cleanup は、# で始まる本文の行（#42 など）を消すので使わない
-  git -c core.commentChar='#' commit --cleanup=scissors -e -m "$MSG
+  git -c core.commentChar='#' commit --cleanup=scissors -e -m "$ENGLISH
+
+$JAPANESE
 
 # ------------------------ >8 ------------------------
 $GUESS" || {
@@ -117,10 +133,12 @@ $GUESS" || {
     exit "$STATUS"
   }
 else
-  # 色は端末に出すときだけ付ける。パイプの先に渡す文には、色の記号を混ぜない
-  EN='' JA='' AI=''
-  if [ -t 1 ]; then EN='\033[36m' JA='\033[32m'; fi
-  if [ -t 2 ]; then AI='\033[33m'; fi
-  printf '%s\n' "$MSG" | paint "$EN" "$JA"
-  printf '\n%s\n' "$GUESS" | paint "$AI" >&2
+  # 色は端末に出すときだけ付ける。パイプの先に渡すコマンドには、色の記号を混ぜない
+  CYAN='' GREEN='' YELLOW=''
+  if [ -t 1 ]; then CYAN='\033[36m' GREEN='\033[32m'; fi
+  if [ -t 2 ]; then YELLOW='\033[33m'; fi
+  commit_command "$ENGLISH" | paint "$CYAN"
+  echo
+  commit_command "$JAPANESE" | paint "$GREEN"
+  printf '\n%s\n' "$GUESS" | paint "$YELLOW" >&2
 fi
