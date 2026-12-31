@@ -60,8 +60,25 @@ check() { # 名前 期待 実際
 setup
 check "標準出力には、推測を除いたメッセージだけを出す" "$MESSAGE" "$("$GIT_CM" 2>"$WORK/stderr")"
 check "AI の推測は、標準エラーに分けて出す" "
-AI が推測した理由（メッセージには入らない）:
+AI が推測した理由:
 $GUESS" "$(cat "$WORK/stderr")"
+
+# script は、端末につないだときの表示を記録する
+setup
+printf '%s\n' "fix(a(b)): English subject" "" "refs: #42" "" "fix(a(b)): 日本語の件名" "" "日本語の本文" \
+  "[GUESS]" "$GUESS" >"$WORK/reply"
+EN=$'\e[36m' JA=$'\e[32m' AI=$'\e[33m' END=$'\e[0m'
+check "端末では、英語・日本語・推測を色分けして表示する" \
+"${EN}fix(a(b)): English subject$END
+
+${EN}refs: #42$END
+
+${JA}fix(a(b)): 日本語の件名$END
+
+${JA}日本語の本文$END
+
+${AI}AI が推測した理由:$END
+${AI}$GUESS$END" "$(script -qec "$GIT_CM" /dev/null </dev/null | tr -d '\r')"
 
 setup
 FENCE='```'
@@ -91,6 +108,49 @@ check "-c と一緒に渡した変更理由も claude に渡す" \
   "Reason given by the author: 夜間バッチで 40 秒かかる" "$(head -n 1 "$WORK/stdin")"
 
 check "-c は、AI の推測をエディタに出す" "$GUESS" "$(grep -xF -e "$GUESS" "$WORK/edited")"
+
+# 60 は git add 済み、90 と new.py は git add していない
+setup_staged() {
+  setup
+  git add conf.py
+  echo 'TIMEOUT = 90' >conf.py
+  echo 'x = 1' >new.py
+}
+
+setup_staged
+"$GIT_CM" >/dev/null 2>&1
+check "git add した変更があれば、それだけを claude に渡す" "+TIMEOUT = 60" \
+  "$(grep -E '^\+TIMEOUT|new\.py' "$WORK/stdin")"
+
+setup_staged
+"$GIT_CM" -c >/dev/null 2>&1
+check "git add した変更があれば、-c はそれだけをコミットする" "TIMEOUT = 60
+ M conf.py
+?? new.py" "$(git show HEAD:conf.py)
+$(git status --short)"
+
+setup
+echo 'x = 1' >new.py
+"$GIT_CM" -c >/dev/null 2>&1
+check "git add した変更がなければ、-c は新しいファイルを含むすべての変更をコミットする" \
+  "conf.py
+new.py
+未コミット: " "$(git show --format= --name-only HEAD)
+未コミット: $(git status --short)"
+
+setup
+echo 'x = 1' >new.py
+STATUS=0
+GIT_EDITOR=false "$GIT_CM" -c >/dev/null 2>&1 || STATUS=$?
+check "コミットを中止したら、git add していない状態に戻す" "1
+ M conf.py
+?? new.py" "$STATUS
+$(git status --short)"
+
+setup_staged
+GIT_EDITOR=false "$GIT_CM" -c >/dev/null 2>&1
+check "コミットを中止しても、利用者が git add した変更は残す" "MM conf.py
+?? new.py" "$(git status --short)"
 
 # 推測とメッセージを分けられない返答は、推測がコミットに混ざりうるので使わない
 check_bad_reply() { # 名前 返答

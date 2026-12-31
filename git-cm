@@ -6,6 +6,13 @@ usage_error() {
   exit 2
 }
 
+# 標準入力に色を付ける。2 つ目の色は、日本語の件名（type(scope): で始まる行）から下に使う
+paint() {
+  awk -v color="$1" -v ja="${2:-$1}" '
+    NR > 1 && /^[a-z]+(\(.*\))?!?: / && /[^ -~]/ {color = ja}
+    {print (color && NF) ? color $0 "\033[0m" : $0}'
+}
+
 COMMIT=
 while getopts :ch OPT; do
   case $OPT in
@@ -14,10 +21,13 @@ while getopts :ch OPT; do
       cat <<'EOF'
 使い方: git cm [-c] [変更理由]
   変更理由  差分から分からない理由。引用符で囲む。日本語でもよい
-  -c        すべての変更をステージし、エディタを開いてコミットする。
+  -c        エディタを開いてコミットする。
             エディタには英語と日本語の両方が入る。要らない方は消す。
             >8 の線より下はコミットに入らない。線は消さない
   -h        この説明を表示する
+
+git add した変更があれば、それだけを対象にする。
+なければ、新しいファイルを含むすべての変更を対象にする
 EOF
       exit 0
       ;;
@@ -35,11 +45,20 @@ cd "$(git rev-parse --show-toplevel)"
 BASE=HEAD
 git rev-parse -q --verify HEAD >/dev/null || BASE=$(git hash-object -t tree /dev/null)
 
+# git add した変更があれば、それだけを対象にする。なければ、すべての変更を対象にする
+if git diff --cached --quiet; then
+  STAGED=
+  DIFF=(git diff "$BASE")
+else
+  STAGED=1
+  DIFF=(git diff --cached)
+fi
+
 # claude に渡す材料を集める
 INPUT=$(
-  git diff "$BASE" --stat
-  git ls-files --others --exclude-standard | sed 's/^/new file: /' | head -n 30
-  git diff "$BASE" -U1 --no-color --no-ext-diff -- . \
+  "${DIFF[@]}" --stat
+  [ -n "$STAGED" ] || git ls-files --others --exclude-standard | sed 's/^/new file: /' | head -n 30
+  "${DIFF[@]}" -U1 --no-color --no-ext-diff -- . \
     ':(exclude,glob)**/*.lock' ':(exclude,glob)**/*-lock.*' ':(exclude,glob)**/*.min.*' \
     | head -c 8000
 )
@@ -80,19 +99,28 @@ if [ -z "$MSG" ] || [ -z "$GUESS" ]; then
   echo "git-cm: claude の返答をメッセージと推測に分けられない: $OUT" >&2
   exit 1
 fi
-GUESS="AI が推測した理由（メッセージには入らない）:
+GUESS="AI が推測した理由:
 $GUESS"
 
 # -c ならコミットへ進む。なければ表示だけ
 if [ -n "$COMMIT" ]; then
-  git add -A
+  [ -n "$STAGED" ] || git add -A
   # git は、切り取り線（>8 の行）から下をコミットに入れない。
   # 既定の cleanup は、# で始まる本文の行（#42 など）を消すので使わない
   git -c core.commentChar='#' commit --cleanup=scissors -e -m "$MSG
 
 # ------------------------ >8 ------------------------
-$GUESS"
+$GUESS" || {
+    STATUS=$?
+    # git add -A を残すと、次の git cm が利用者の選んだ変更と取り違える
+    [ -n "$STAGED" ] || git reset -q -- .
+    exit "$STATUS"
+  }
 else
-  echo "$MSG"
-  printf '\n%s\n' "$GUESS" >&2
+  # 色は端末に出すときだけ付ける。パイプの先に渡す文には、色の記号を混ぜない
+  EN='' JA='' AI=''
+  if [ -t 1 ]; then EN='\033[36m' JA='\033[32m'; fi
+  if [ -t 2 ]; then AI='\033[33m'; fi
+  printf '%s\n' "$MSG" | paint "$EN" "$JA"
+  printf '\n%s\n' "$GUESS" | paint "$AI" >&2
 fi
