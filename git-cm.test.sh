@@ -22,10 +22,19 @@ FAKE
 chmod +x "$WORK/bin/claude"
 export PATH=$WORK/bin:$PATH FAKE_DIR=$WORK
 
-# 本物の claude（haiku）が返した文
-MESSAGE='fix(conf): increase API timeout to 60 seconds
+# 本物の claude（opus）が返した文
+MESSAGE='fix(conf): increase TIMEOUT from 30 to 60
 
-The overnight batch job waits about 40 seconds for the upstream API.'
+The upstream API takes 40 seconds to respond during the nightly batch.
+
+fix(conf): TIMEOUT を 30 から 60 に引き上げ
+
+夜間バッチで上流 API の応答が 40 秒かかるため。'
+GUESS='- 再試行で上流 API の負荷が増えるのを避けたかった'
+REPLY="$MESSAGE
+
+[GUESS]
+$GUESS"
 
 # 変更が 1 つあるリポジトリを作り、その中へ移動する
 setup() {
@@ -36,7 +45,7 @@ setup() {
   git add conf.py
   git commit -qm init
   echo 'TIMEOUT = 60' >conf.py
-  printf '%s\n' "$MESSAGE" >"$WORK/reply"
+  printf '%s\n' "$REPLY" >"$WORK/reply"
 }
 
 check() { # 名前 期待 実際
@@ -49,15 +58,18 @@ check() { # 名前 期待 実際
 }
 
 setup
-check "件名、空行、変更理由を表示する" "$MESSAGE" "$("$GIT_CM")"
+check "標準出力には、推測を除いたメッセージだけを出す" "$MESSAGE" "$("$GIT_CM" 2>"$WORK/stderr")"
+check "AI の推測は、標準エラーに分けて出す" "
+AI が推測した理由（メッセージには入らない）:
+$GUESS" "$(cat "$WORK/stderr")"
 
 setup
 FENCE='```'
-printf '%s\n' "$FENCE" "$MESSAGE" "$FENCE" >"$WORK/reply"
-check "返答を囲む \`\`\` は表示しない" "$MESSAGE" "$("$GIT_CM")"
+printf '%s\n' "$FENCE" "$REPLY" "$FENCE" >"$WORK/reply"
+check "返答を囲む \`\`\` は表示しない" "$MESSAGE" "$("$GIT_CM" 2>/dev/null)"
 
 setup
-"$GIT_CM" "夜間バッチで 40 秒かかる" >/dev/null
+"$GIT_CM" "夜間バッチで 40 秒かかる" >/dev/null 2>&1
 check "引数の変更理由を claude に渡す" \
   "Reason given by the author: 夜間バッチで 40 秒かかる" "$(head -n 1 "$WORK/stdin")"
 check "変更理由と一緒に差分も渡す" "+TIMEOUT = 60" "$(grep '^+TIMEOUT' "$WORK/stdin")"
@@ -65,11 +77,32 @@ check "変更理由と一緒に差分も渡す" "+TIMEOUT = 60" "$(grep '^+TIMEO
 setup
 HASH_MESSAGE="$MESSAGE
 #42 reported it."
-printf '%s\n' "$HASH_MESSAGE" >"$WORK/reply"
-"$GIT_CM" -c "夜間バッチで 40 秒かかる" >/dev/null
-check "-c は、# で始まる行も含めて全文をコミットする" "$HASH_MESSAGE" "$(git log -1 --format=%B)"
+printf '%s\n' "$HASH_MESSAGE" "[GUESS]" "$GUESS" >"$WORK/reply"
+cat >"$WORK/bin/editor" <<'EDITOR'
+#!/usr/bin/env bash
+cp "$1" "$FAKE_DIR/edited"
+EDITOR
+chmod +x "$WORK/bin/editor"
+# 利用者が commentChar を変えていても、推測はコミットに入らない
+git config core.commentChar ';'
+GIT_EDITOR=editor "$GIT_CM" -c "夜間バッチで 40 秒かかる" >/dev/null
+check "-c は、# で始まる行も含めて、推測を除いた全文をコミットする" "$HASH_MESSAGE" "$(git log -1 --format=%B)"
 check "-c と一緒に渡した変更理由も claude に渡す" \
   "Reason given by the author: 夜間バッチで 40 秒かかる" "$(head -n 1 "$WORK/stdin")"
+
+check "-c は、AI の推測をエディタに出す" "$GUESS" "$(grep -xF -e "$GUESS" "$WORK/edited")"
+
+# 推測とメッセージを分けられない返答は、推測がコミットに混ざりうるので使わない
+check_bad_reply() { # 名前 返答
+  local status=0
+  setup
+  printf '%s\n' "$2" >"$WORK/reply"
+  "$GIT_CM" -c >/dev/null 2>&1 || status=$?
+  check "$1" "1 / init /  M conf.py" "$status / $(git log --format=%s) / $(git status --short)"
+}
+check_bad_reply "[GUESS] の行がない返答は、ステージもコミットもしない" "$MESSAGE"
+check_bad_reply "メッセージが空の返答は、ステージもコミットもしない" "[GUESS]
+$GUESS"
 
 # 使い方の誤りは、claude を呼ばず、コミットもせずに終了コード 2 で終わる
 check_usage_error() { # 名前 期待するエラー文 引数...
