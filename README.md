@@ -1,8 +1,8 @@
 # git-cm-why
 
-> コードには How  
-> テストコードには What  
-> コミットログには Why  
+> コードには How
+> テストコードには What
+> コミットログには Why
 > コードコメントには Why not
 >
 > — [t_wada](https://x.com/t_wada/status/904916106153828352)
@@ -74,7 +74,7 @@ AI に渡す（30 個まで）。中身も伝えるには、先に `git add` す
 
 ## 既存ツールとの違い
 
-|                      | git-cm        | [aicommit2](https://github.com/tak-bro/aicommit2) | [opencommit](https://github.com/di-sukharev/opencommit) | [aicommits](https://github.com/Nutlope/aicommits) |
+|                      | git-cm-why        | [aicommit2](https://github.com/tak-bro/aicommit2) | [opencommit](https://github.com/di-sukharev/opencommit) | [aicommits](https://github.com/Nutlope/aicommits) |
 | -------------------- | ------------- | ------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------- |
 | 言語                   | 英語と日本語の両方     | 1 つを選ぶ                                            | 1 つを選ぶ                                                  | 1 つを選ぶ                                            |
 | Conventional Commits | 既定            | 既定                                                | 既定                                                      | 設定で選ぶ                                             |
